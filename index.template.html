@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>开房歌单</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#13222b;color:#f1eee6}
+body{margin:0}main{max-width:40rem;margin:10vh auto;padding:1.5rem}
+header{border-bottom:1px solid #526169;padding:0 0 1rem}p{color:#b9d8dc}h1{font-size:clamp(2rem,7vw,3.7rem);margin:.2em 0}
+ol{padding-left:2rem;line-height:1.8}li{padding:.55rem .2rem;border-bottom:1px solid #32444e;overflow-wrap:anywhere}
+nav{display:flex;flex-wrap:wrap;gap:1.6rem;margin-top:2.5rem}a{color:#a7e8e0;text-underline-offset:.3rem}a:focus-visible{outline:2px solid}
+</style></head><body><main><header><h1>{{mode}}</h1><p>{{summary}}</p></header>
+<nav aria-label="歌单操作">
+<a id="download" href="room.txt" download>下载本次开房歌单</a>
+{{edit_links}}
+</nav><p id="status" role="status"></p><ol>{{tracks}}</ol>
+<script>
+const download = document.getElementById('download');
+download.addEventListener('click', async event => {
+  event.preventDefault();
+  const status = document.getElementById('status');
+  try {
+    const response = await fetch(download.href);
+    if (!response.ok) throw new Error();
+    const [version, order, ...rows] = (await response.text()).trimEnd().split('\n');
+    if (version !== 'RH2' || !['single', 'random', 'fixed'].includes(order)) throw new Error();
+    const count = Math.min(rows.length, 100);
+    if (order === 'random') {
+      for (let i = 0; i < count; i++) {
+        const pick = i + Math.floor(Math.random() * (rows.length - i));
+        [rows[i], rows[pick]] = [rows[pick], rows[i]];
+      }
+    }
+    const lines = [version, order === 'single' ? 'single' : 'fixed', ...rows.slice(0, count)];
+    const file = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], {type: 'text/plain;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = file;
+    link.download = 'room.txt';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(file), 1000);
+    status.textContent = '已生成本次歌单。';
+  } catch {
+    status.textContent = '歌单暂时无法下载，请重试。';
+  }
+});
+</script>
+</main></body></html>

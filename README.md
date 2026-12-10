@@ -1,0 +1,63 @@
+# 开房歌单
+
+新房间由播放器所有者读取 GitHub Pages 的 `room.txt`。默认从整个曲库随机选择最多 100 首，按抽出顺序播放。同一房间只抽一次，后来加入的玩家跟随房间队列。
+
+## 在线管理
+
+有仓库写权限的管理员可以从首页进入 GitHub 编辑歌曲列表或开房模式，也可以提交拉取请求供审核。提交到 `main` 后，工作流先校验配置，再部署。校验或音乐接口失败时，上一版继续提供服务。
+
+### 按行维护歌曲列表
+
+在 [songs.txt](songs.txt) 中每行写一个网易云单曲链接或歌曲 ID。行尾可用空格和 `#` 标注歌名、歌手。在行首加 `#` 可以暂时停用这首歌，去掉即可恢复。
+
+```text
+123456  # 示例曲名 A — 歌手 A
+# 234567  # 示例曲名 B — 歌手 B
+```
+
+文本曲库支持 1 到 1024 首。空行和以 `#` 开头的行会被忽略，相同的网易云歌曲 ID 只取第一次。未填写标注时使用曲库或点歌器的标题。普通增删与排序只需改这份文件。世界中已绑定的曲目直接使用对应的单曲地址。新增的曲目使用已有点歌器编号，并在发布时核对原曲与该编号指向的音频。查不到有效对应时，构建日志会指出行号。
+
+在 [config.json](config.json) 中设置开房模式与顺序。
+
+| 配置 | 新房间的播放方式 |
+| --- | --- |
+| `"mode": "list", "order": "random"` | 默认。从整个文本曲库无放回洗牌，最多取 100 首。 |
+| `"mode": "list", "order": "fixed"` | 按文本顺序取前 100 首。 |
+| `"mode": "single"` | 播放世界内置的开场歌曲。 |
+
+GitHub Pages 提供静态文件，直接请求 `room.txt` 会读到完整曲库、原始顺序和配置的模式。世界在开房时执行抽取。网页上的「下载本次开房歌单」也会独立执行一次相同规则，把已选定顺序的歌单下载到本地。纯 GitHub Pages 无法在各房间的匿名读取之间保存游标，因此没有跨房递进模式。
+
+### 从配置载入歌单
+
+将 `mode` 设为 `playlist`，在 `playlist` 中选择一种来源。
+
+- `url` 使用网易云公开歌单链接。网易云歌单内容变更后，可以在 Actions 手动运行 Publish opening playlist 更新快照。
+- `songs` 直接保存单曲链接或歌曲 ID 的有序 JSON 数组，例如 `{"songs": [1958727599, "https://music.163.com/song?id=27867073"]}`。
+- `tracks` 使用点歌器给出的 `recordsid` 与 `title`，或用 `{"current": true}` 把世界内置歌曲排入队列。网易云的歌曲 ID 填在 `songs` 中。
+
+可选的 `playlist.limit` 控制按顺序载入的首数，范围为 1 到 100。
+
+```json
+{
+  "version": 1,
+  "mode": "playlist",
+  "playlist": {
+    "tracks": [
+      {"current": true},
+      {"recordsid": 1, "title": "연애의 조건 (Love Options) - BESTie"}
+    ]
+  }
+}
+```
+
+## 发布与验证
+
+在仓库的 Settings → Pages → Source 选择 **GitHub Actions**。推送到 `main` 或手动运行发布工作流即可部署。从仓库的 Deployments 打开歌单首页，世界读取同一站点下的 `room.txt`。
+
+旧版世界通过 `opening.txt` 按文件顺序取得最多 100 首已核对点歌编号的歌曲。新版世界使用 `room.txt`。
+
+`world-catalog.txt` 按世界中预设的顺序保存 URL 槽位。单独一行的 `-` 是预留位置。日常增删与排序只需编辑 `songs.txt`。
+
+本地用 Python 3 运行 `python3 -m unittest -v` 和 `python3 publish.py`，生成结果在 `_site`。运行 `python3 -m http.server --directory _site 8000` 可以预览首页和下载响应。
+
+音频、歌词和封面由世界现有播放器获取。新开房受 GitHub Pages 缓存刷新时间影响，已经开播的房间保留现场队列。
