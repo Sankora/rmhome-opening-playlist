@@ -1,6 +1,6 @@
 # 开房歌单
 
-新房间由播放器所有者读取 GitHub Pages 的 `room.txt`。默认从整个曲库随机选择最多 100 首，按抽出顺序播放。同一房间只抽一次，后来加入的玩家跟随房间队列。
+新房间由播放器所有者读取 GitHub Pages 的 `room.txt`。可播放指定单曲、从文本曲库随机抽取一首，或载入最多 100 首的队列。同一房间只决定一次，后来加入的玩家跟随房间播放状态。
 
 ## 在线管理
 
@@ -21,9 +21,33 @@
 
 | 配置 | 新房间的播放方式 |
 | --- | --- |
-| `"mode": "list", "order": "random"` | 默认。从整个文本曲库无放回洗牌，最多取 100 首。 |
+| `"mode": "list", "order": "random"` | 从整个文本曲库无放回洗牌，最多取 100 首。 |
 | `"mode": "list", "order": "fixed"` | 按文本顺序取前 100 首。 |
 | `"mode": "single"` | 播放世界内置的开场歌曲。 |
+| `"mode": "single", "song": 1896138370` | 播放网页指定的一首歌；`song` 也可填写网易云单曲链接。 |
+| `"mode": "single", "order": "random"` | 每个新房间从 `songs.txt` 的有效歌曲中随机抽取一首。 |
+
+指定《恋の宅配便 (feat. AZKi)》：
+
+```json
+{
+  "version": 1,
+  "mode": "single",
+  "song": "https://music.163.com/song?id=1896138370"
+}
+```
+
+从列表随机抽一首，使用下面的配置（移除 `song`）：
+
+```json
+{
+  "version": 1,
+  "mode": "single",
+  "order": "random"
+}
+```
+
+随机单曲在每个新房间中抽取，候选可以超过 100 首；以 `#` 停用的歌曲不参与。`song` 和 `order: random` 不能同时配置。指定歌曲时，已有世界曲库可直接解析；新增歌曲须通过点歌器播放地址校验。只写 `mode: single` 则保持使用世界内置单曲。接口失败或超时时仍由世界使用内置歌曲降级。
 
 GitHub Pages 提供静态文件，直接请求 `room.txt` 会读到完整曲库、原始顺序和配置的模式。世界在开房时执行抽取。网页上的「下载本次开房歌单」也会独立执行一次相同规则，把已选定顺序的歌单下载到本地。纯 GitHub Pages 无法在各房间的匿名读取之间保存游标，因此没有跨房递进模式。
 
@@ -33,7 +57,7 @@ GitHub Pages 提供静态文件，直接请求 `room.txt` 会读到完整曲库�
 
 - `url` 使用网易云公开歌单链接。网易云歌单内容变更后，可以在 Actions 手动运行 Publish opening playlist 更新快照。
 - `songs` 直接保存单曲链接或歌曲 ID 的有序 JSON 数组，例如 `{"songs": [1958727599, "https://music.163.com/song?id=27867073"]}`。
-- `tracks` 使用点歌器给出的 `recordsid` 与 `title`，或用 `{"current": true}` 把世界内置歌曲排入队列。网易云的歌曲 ID 填在 `songs` 中。
+- `tracks` 使用点歌器给出的 `recordsid` 与 `title`，或用兼容项 `{"current": true}` 排入《明日への扉》。网易云的歌曲 ID 填在 `songs` 中。
 
 可选的 `playlist.limit` 控制按顺序载入的首数，范围为 1 到 100。
 
@@ -56,8 +80,10 @@ GitHub Pages 提供静态文件，直接请求 `room.txt` 会读到完整曲库�
 
 旧版世界通过 `opening.txt` 按文件顺序取得最多 100 首已核对点歌编号的歌曲。新版世界使用 `room.txt`。
 
+随机单曲需要世界安装支持 `single-random` 的开房控制器；旧控制器会降级播放内置歌曲。指定单曲复用现有的一首歌曲队列协议，已支持 `room.txt` 的世界可直接使用。
+
 `world-catalog.txt` 按世界中预设的顺序保存 URL 槽位。单独一行的 `-` 是预留位置。日常增删与排序只需编辑 `songs.txt`。
 
-本地用 Python 3 运行 `python3 -m unittest -v` 和 `python3 publish.py`，生成结果在 `_site`。运行 `python3 -m http.server --directory _site 8000` 可以预览首页和下载响应。
+本地用 Python 3 运行 `python3 -m unittest -v` 和 `python3 publish.py`，生成结果在 `_site`。网页下载逻辑可用 Node.js 18+ 运行 `node --test test_download.js` 验证。运行 `python3 -m http.server --directory _site 8000` 可以预览首页和下载响应。
 
 音频、歌词和封面由世界现有播放器获取。新开房受 GitHub Pages 缓存刷新时间影响，已经开播的房间保留现场队列。

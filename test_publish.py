@@ -19,6 +19,88 @@ class OpeningFeedTests(unittest.TestCase):
             self.fail("单曲模式不应请求歌单")
         self.assertEqual(resolve({"version": 1, "mode": "single"}, offline), ("single", []))
 
+    def test_specified_single_uses_bound_url_and_correct_title(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("publish.read_json", side_effect=AssertionError("catalog lookup should be offline")), \
+                patch("publish.media_key", side_effect=AssertionError("bound URL needs no record lookup")):
+            dest = Path(tmp)
+            for song in (1896138370, "1896138370", "https://music.163.com/song?id=1896138370&userid=1"):
+                self.assertEqual(build({"version": 1, "mode": "single", "song": song}, dest, "example/room"), ("single", 1))
+                self.assertEqual((dest / "room.txt").read_text(),
+                                 "RH2\nfixed\nb39:1896138370\t恋の宅配便 (feat. AZKi) — 瀬名航 / AZKi\n")
+                html = (dest / "index.html").read_text()
+                self.assertIn("开房单曲", html)
+                self.assertIn("播放网页指定的单曲", html)
+                self.assertIn("AZKi", html)
+                self.assertNotIn("<li>明日への扉</li>", html)
+                self.assertEqual((dest / "opening.txt").read_text(),
+                                 "RH1\nplaylist\n356355\t恋の宅配便 (feat. AZKi) — 瀬名航 / AZKi\n")
+
+    def test_named_legacy_song_stays_independent_of_builtin_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            build({"version": 1, "mode": "single", "song": CURRENT_ID}, dest, "example/room")
+            self.assertEqual((dest / "room.txt").read_text(), "RH2\nfixed\ncurrent\t明日への扉\n")
+            build({"version": 1, "mode": "single"}, dest, "example/room")
+            self.assertEqual((dest / "room.txt").read_text(), "RH2\nsingle\n")
+            self.assertIn("世界内置开场歌曲", (dest / "index.html").read_text())
+            self.assertNotIn("<li>明日への扉</li>", (dest / "index.html").read_text())
+
+    def test_random_single_publishes_all_enabled_candidates_without_drawing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            catalog, songs = dest / "catalog", dest / "songs"
+            catalog.write_text("".join(f"{4000 + i}\t{i + 1}\t歌曲 {i}\n" for i in range(123)))
+            songs.write_text("# 4000 暂停\n\n" + "".join(f"{4000 + i}  # 候选 {i}\n" for i in range(1, 123)) + "4001\n")
+            with patch("publish.WORLD_CATALOG", catalog), patch("publish.SONG_FILE", songs):
+                cfg = {"version": 1, "mode": "single", "order": "random"}
+                self.assertEqual(build(cfg, dest, "example/room"), ("single", 1))
+                expected = "RH2\nsingle-random\n" + "".join(f"b{i}:{4000 + i}\t候选 {i}\n" for i in range(1, 123))
+                self.assertEqual((dest / "room.txt").read_text(), expected)
+                self.assertEqual((dest / "opening.txt").read_text(), "RH1\nsingle\n")
+                self.assertIn("候选 122 首", (dest / "index.html").read_text())
+                build(cfg, dest, "example/room")
+                self.assertEqual((dest / "room.txt").read_text(), expected)
+
+    def test_single_bound_song_without_legacy_record_is_supported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            catalog = dest / "catalog"
+            catalog.write_text("-\n41\t-\t<标题> — A & B\n")
+            with patch("publish.WORLD_CATALOG", catalog):
+                build({"version": 1, "mode": "single", "song": 41}, dest, "example/room")
+            self.assertEqual((dest / "room.txt").read_text(), "RH2\nfixed\nb1:41\t<标题> — A & B\n")
+            self.assertEqual((dest / "opening.txt").read_text(), "RH1\nsingle\n")
+            self.assertIn("&lt;标题&gt; — A &amp; B", (dest / "index.html").read_text())
+
+    def test_unbound_single_uses_verified_record(self):
+        row = {"recordsid": 17, "title": "A", "url": "https://music.163.com/song?id=41"}
+        keys = {PLAYER + "song?id=41": "audio-a", RESOLVER + "mpiid=17": "audio-a"}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("publish.song_albums", return_value={"41": "9"}), \
+                patch("publish.read_json", return_value=[row]), patch("publish.media_key", side_effect=keys.__getitem__):
+            dest = Path(tmp)
+            build({"version": 1, "mode": "single", "song": 41}, dest, "example/room")
+            self.assertEqual((dest / "room.txt").read_text(), "RH2\nfixed\n17\tA\n")
+
+    def test_invalid_single_preserves_previous_public_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            build({"version": 1, "mode": "single"}, dest, "example/room")
+            before = {name: (dest / name).read_bytes() for name in ("opening.txt", "room.txt", "index.html")}
+            variants = [{"song": v} for v in (None, "", False, [41], {}, 0, "https://example.com/song?id=41",
+                                               "https://music.163.com/playlist?id=41")]
+            variants.append({"song": 1896138370, "order": "random"})
+            for extra in variants:
+                with self.subTest(extra=extra), self.assertRaises(ValueError):
+                    build({"version": 1, "mode": "single", **extra}, dest, "example/room")
+                self.assertEqual(before, {name: (dest / name).read_bytes() for name in before})
+            songs = dest / "songs"
+            songs.write_text("# 1896138370 全部停用\n")
+            with patch("publish.SONG_FILE", songs), self.assertRaisesRegex(ValueError, "为空"):
+                build({"version": 1, "mode": "single", "order": "random"}, dest, "example/room")
+            self.assertEqual(before, {name: (dest / name).read_bytes() for name in before})
+
     def test_playlist_uses_service_records_in_order(self):
         source = [{"recordsid": "15", "title": "一", "url": "https://music.163.com/song?id=999"},
                   {"recordsid": "15", "title": "重复"}, {"recordsid": "3", "title": "二"}]

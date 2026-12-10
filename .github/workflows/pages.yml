@@ -19,6 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
+      - run: node --test test_download.js
       - run: python3 publish.py
       - uses: actions/upload-pages-artifact@v4
         with:

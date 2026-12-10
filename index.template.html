@@ -20,9 +20,9 @@ download.addEventListener('click', async event => {
     const response = await fetch(download.href);
     if (!response.ok) throw new Error();
     const [version, order, ...rows] = (await response.text()).trimEnd().split('\n');
-    if (version !== 'RH2' || !['single', 'random', 'fixed'].includes(order)) throw new Error();
-    const count = Math.min(rows.length, 100);
-    if (order === 'random') {
+    if (version !== 'RH2' || !['single', 'single-random', 'random', 'fixed'].includes(order)) throw new Error();
+    const count = Math.min(rows.length, order === 'single-random' ? 1 : 100);
+    if (order === 'single-random' || order === 'random') {
       for (let i = 0; i < count; i++) {
         const pick = i + Math.floor(Math.random() * (rows.length - i));
         [rows[i], rows[pick]] = [rows[pick], rows[i]];

@@ -301,7 +301,27 @@ def config_mode(config):
         raise ValueError("mode 必须为 single、list 或 playlist")
     if config.get("order", "fixed") not in ("fixed", "random"):
         raise ValueError("order 必须为 fixed 或 random")
+    if mode == "single" and "song" in config and config.get("order") == "random":
+        raise ValueError("single 随机模式从 songs.txt 抽取，请移除 song；指定歌曲时请移除 order: random")
     return mode
+
+
+def single_entries(config):
+    if "song" not in config:
+        if config.get("order") == "random":
+            return curated_entries()[0], []
+        return [], []
+    song = netease_song_id(config["song"])
+    if not song:
+        raise ValueError("song 需要填写一个网易云单曲链接或歌曲 ID")
+    if song == CURRENT_ID:
+        return [("current", CURRENT)], [("current", CURRENT)]
+    slots = read_world_catalog()
+    if song in slots:
+        key, record, title = slots[song]
+        return [(key, title)], [] if record == "-" else [(record, title)]
+    entry = playable_records({song: "song "})[song]
+    return [entry], [entry]
 
 
 def resolve(config, fetch=fetch_playlist):
@@ -310,7 +330,7 @@ def resolve(config, fetch=fetch_playlist):
         return "playlist", curated_entries()[0]
     playlist = config.get("playlist")
     if mode == "single":
-        return mode, []
+        return mode, single_entries(config)[0]
     if not isinstance(playlist, dict) or len(playlist.keys() & {"url", "tracks", "songs"}) != 1:
         raise ValueError("playlist 需要指定 url、tracks 或 songs 其中一项")
     limit = playlist.get("limit", MAX_TRACKS)
@@ -348,21 +368,31 @@ def resolve(config, fetch=fetch_playlist):
 def build(config, destination, repository, fetch=fetch_playlist):
     if repository and not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", repository):
         raise ValueError("无效的 GitHub 仓库路径")
-    if config_mode(config) == "list":
+    selected_mode = config_mode(config)
+    if selected_mode == "list":
         mode = "playlist"
         entries, legacy = curated_entries()
+    elif selected_mode == "single":
+        mode = "single"
+        entries, legacy = single_entries(config)
     else:
         mode, entries = resolve(config, fetch)
         legacy = entries
-    order = "single" if mode == "single" else config.get("order", "fixed")
+    if mode == "single":
+        order = "single-random" if config.get("order") == "random" else "fixed" if entries else "single"
+    else:
+        order = config.get("order", "fixed")
     def feed(version, selection, tracks):
         return "\n".join([version, selection, *(k + "\t" + v for k, v in tracks)]) + "\n"
-    old_feed = feed("RH1", mode if legacy else "single", legacy)
+    old_feed = feed("RH1", "playlist" if legacy else "single", legacy)
     room_feed = feed("RH2", order, entries)
     html = (HERE / "index.template.html").read_text(encoding="utf-8")
-    items = "".join("<li>" + escape(title) + "</li>" for _, title in entries) or "<li>" + CURRENT + "</li>"
-    summary = {"random": "每次新开房随机洗牌", "fixed": "按文件顺序开播", "single": "播放内置单曲"}[order]
-    if entries:
+    items = "".join("<li>" + escape(title) + "</li>" for _, title in entries) or "<li>世界内置开场歌曲</li>"
+    summary = {"random": "每次新开房随机洗牌", "fixed": "按文件顺序开播", "single": "播放内置单曲",
+               "single-random": "每次新开房从列表随机抽取 1 首"}[order]
+    if mode == "single" and entries:
+        summary = f"每次新开房从列表随机抽取 1 首 · 候选 {len(entries)} 首" if order == "single-random" else "播放网页指定的单曲"
+    elif entries:
         summary += f" · 曲库 {len(entries)} 首 · 每房 {min(MAX_TRACKS, len(entries))} 首"
     edit_links = ""
     if repository:
@@ -376,7 +406,7 @@ def build(config, destination, repository, fetch=fetch_playlist):
     (destination / "room.txt").write_bytes(room_feed.encode("utf-8"))
     (destination / "index.html").write_text(html, encoding="utf-8")
     (destination / ".nojekyll").touch()
-    return mode, len(entries) if entries else 1
+    return mode, 1 if mode == "single" else len(entries)
 
 
 def repository_name():
