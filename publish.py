@@ -293,9 +293,17 @@ def curated_entries():
     return entries, list(legacy.items())
 
 
+def show_romaji(config):
+    enabled = config.get("showRomaji", True)
+    if type(enabled) is not bool:
+        raise ValueError("showRomaji 必须为 true 或 false")
+    return enabled
+
+
 def config_mode(config):
     if not isinstance(config, dict) or type(config.get("version")) is not int or config["version"] != 1:
         raise ValueError("需要 version 1 的配置")
+    show_romaji(config)
     mode = config.get("mode")
     if mode not in ("single", "playlist", "list"):
         raise ValueError("mode 必须为 single、list 或 playlist")

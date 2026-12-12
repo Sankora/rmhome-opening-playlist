@@ -33,6 +33,7 @@
 {
   "version": 1,
   "mode": "single",
+  "showRomaji": true,
   "song": "https://music.163.com/song?id=1896138370"
 }
 ```
@@ -87,3 +88,15 @@ GitHub Pages 提供静态文件，直接请求 `room.txt` 会读到完整曲库�
 本地用 Python 3 运行 `python3 -m unittest -v` 和 `python3 publish.py`，生成结果在 `_site`。网页下载逻辑可用 Node.js 18+ 运行 `node --test test_download.js` 验证。运行 `python3 -m http.server --directory _site 8000` 可以预览首页和下载响应。
 
 音频、歌词和封面由世界现有播放器获取。新开房受 GitHub Pages 缓存刷新时间影响，已经开播的房间保留现场队列。
+
+## 日语歌词的罗马音
+
+`config.json` 顶层的 `showRomaji` 适用于全部播放模式。设为 `true` 或省略时默认开启。设为 `false` 会同时隐藏字幕内嵌、接口逐行提供和自动补全的罗马音，保留原文与译文。请使用 JSON 布尔值，不加引号。
+
+每个客户端首次播放日语歌时读取同站的 `romaji.json`，成功后在本次进房期间复用。读取期间先显示原文和译文。旧文件缺少开关时按开启处理。下载失败时仍可显示接口自带的读音，下一首日语歌会重试。开关随 GitHub Pages 发布，已读取配置的玩家重新进房后可取得更新。
+
+开启时优先使用 SRT 或逐行数据中的罗马音，当前句缺读音时再使用自动补全。有读音的当前句按原文、罗马音、译文显示，前后句保留原文和译文。关闭时发布文件只含开关，跳过歌词抓取和生成，保留已有缓存供再次开启时使用。
+
+开启时，`romaji.py` 扫描启用的 `songs.txt` 曲目、内置歌曲和 `room.txt` 中另外选定的曲目。临时点播的库外歌曲仍可显示接口自带的罗马音。生成器沿用 LyricsX 的 Cutlet 读音修正、空白保留和 OpenCC 繁体重试逻辑，无需启动桌面程序。补全文件以歌曲信息和原句的组合哈希为键，除开关外只存生成的读音。人名和特殊唱法可能读错。
+
+本地使用 Python 3.12，先运行 `python3 -m pip install -r requirements.txt` 和 `python3 publish.py`，再运行 `python3 romaji.py`。首次逐首限速读取歌词，后续复用 30 天内的结果。缓存 `.romaji-cache.json` 在发布目录之外，刷新失败时保留上次成功的读音。清掉本地缓存后可重新生成。

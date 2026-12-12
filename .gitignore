@@ -1,2 +1,4 @@
 _site/
 __pycache__/
+.romaji-cache.json
+.romaji-cache.tmp
