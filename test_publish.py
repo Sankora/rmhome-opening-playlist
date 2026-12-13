@@ -110,6 +110,18 @@ class OpeningFeedTests(unittest.TestCase):
         self.assertEqual(resolve(config({"url": "https://music.163.com/#/playlist?id=42&userid=2", "limit": 2}), resolver),
                          ("playlist", [("15", "一"), ("3", "二")]))
 
+    def test_playlist_url_accepts_wrapped_list_and_rejects_invalid_payloads(self):
+        settings = config({"url": "https://music.163.com/playlist?id=594374951"})
+        rows = [{"recordsid": str(i), "title": f"Track {i}"} for i in range(1, 78)]
+        payload = {"platform": "netease", "code": 1, "playlist": {"name": "Test"},
+                   "total": 77, "returned": 77, "hasMore": False, "list": rows}
+        self.assertEqual(resolve(settings, lambda _: payload), resolve(settings, lambda _: rows))
+        for invalid in ({}, {"list": {}}, {"list": None}, {"list": []}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                resolve(settings, lambda _: invalid)
+        with self.assertRaises(ValueError):
+            resolve(config({"tracks": payload}))
+
     def test_feed_and_html(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp)
@@ -161,7 +173,7 @@ class OpeningFeedTests(unittest.TestCase):
             return {PLAYER + "album?id=9": [row("41", 17), row("42", 17)],
                     "https://music.163.com/api/discovery/simiPlaylist?songid=42&limit=3&offset=0":
                         {"playlists": [{"id": 12}]},
-                    PLAYER + "playlist?id=12": [row("42", 18)]}[url]
+                    PLAYER + "playlist?id=12": {"list": [row("42", 18)]}}[url]
 
         keys = {PLAYER + "song?id=41": "audio-a", RESOLVER + "mpiid=17": "audio-a",
                 PLAYER + "song?id=42": "audio-b", RESOLVER + "mpiid=18": "audio-b"}

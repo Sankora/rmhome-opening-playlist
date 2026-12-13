@@ -37,6 +37,11 @@ def fetch_playlist(playlist_id):
     return read_json(PLAYER + "playlist?id=" + playlist_id)
 
 
+def playlist_rows(response):
+    """The player returns either a bare array or a metadata object with a list."""
+    return response.get("list") if isinstance(response, dict) else response
+
+
 def netease_song_id(value):
     if type(value) not in (str, int):
         return None
@@ -156,7 +161,7 @@ def playable_records(positions):
             return
         visited.add(query)
         try:
-            rows = read_json(PLAYER + query)
+            rows = playlist_rows(read_json(PLAYER + query))
         except (OSError, ValueError):
             return  # An album or another public playlist can supply the same song.
         if not isinstance(rows, list):
@@ -354,7 +359,7 @@ def resolve(config, fetch=fetch_playlist):
         match = isinstance(url, str) and re.fullmatch(r"https://music\.163\.com/(?:#/)?playlist\?id=([1-9][0-9]{0,18})(?:&[^\s#]*)?", url)
         if not match:
             raise ValueError("请输入含 id 的网易云歌单网址")
-        rows = fetch(match.group(1))
+        rows = playlist_rows(fetch(match.group(1)))
     else:
         rows = playlist["tracks"]
     if not isinstance(rows, list):
