@@ -6,9 +6,32 @@
 
 有仓库写权限的管理员可以从首页进入 GitHub 编辑歌曲列表或开房模式，也可以提交拉取请求供审核。提交到 `main` 后，工作流先校验配置，再部署。校验或音乐接口失败时，上一版继续提供服务。
 
+### 切换和新增歌单
+
+在 [config.json](config.json) 里把 `activePlaylist` 改成 `playlists` 中的一个名称，提交到 `main` 后自动发布。名称要完全一致。只发布选中的歌单，网页、下载和新房间使用同一份配置。世界仍读取 `room.txt`，已开播的房间保留原队列。
+
+```json
+{
+  "version": 1,
+  "showRomaji": true,
+  "activePlaylist": "默认歌单",
+  "playlists": {
+    "默认歌单": {"mode": "list", "file": "songs.txt", "order": "random"},
+    "日语示例": {"mode": "list", "file": "playlists/example.txt", "order": "fixed"}
+  }
+}
+```
+
+- 切到「日语示例」只需改一行 `"activePlaylist": "日语示例"`。改回 `"默认歌单"` 就会重新从 [songs.txt](songs.txt) 随机选歌。
+- 新增歌单时，参照 [playlists/example.txt](playlists/example.txt) 创建文件，例如 `playlists/night.txt`。在 `playlists` 中添加 `"夜晚": {"mode": "list", "file": "playlists/night.txt", "order": "random"}`，再按需切换。文件名可用中英文、数字、空格、下划线和短横线。
+- 每张歌单独立设置播放方式。使用 `{"mode": "single", "order": "random", "file": "playlists/night.txt"}` 可从夜晚歌单随机抽一首。也可以用 `{"mode": "single", "song": 1896138370}` 指定单曲，或用 `{"mode": "playlist", "playlist": {"url": "https://music.163.com/playlist?id=594374951"}}` 接入网易云公开歌单。
+- `version` 和 `showRomaji` 放在顶层。下文的旧版单歌单配置可以整份使用，也可以把其中的 `mode`、`order`、`song`、`playlist` 等播放设置放进一个命名歌单。两种结构不能混写。
+
+生效歌单名称不存在、文件缺失或没有可用歌曲时，发布会失败，线上保留上一版。未选中的歌单不会加载，切换前请确认内容。
+
 ### 按行维护歌曲列表
 
-在 [songs.txt](songs.txt) 中每行写一个网易云单曲链接或歌曲 ID。行尾可用空格和 `#` 标注歌名、歌手。在行首加 `#` 可以暂时停用这首歌，去掉即可恢复。
+在歌单的 `file` 指定的文本文件中每行写一个网易云单曲链接或歌曲 ID。省略 `file` 时使用 [songs.txt](songs.txt)。行尾可用空格和 `#` 标注歌名、歌手。在行首加 `#` 可以暂时停用这首歌，去掉即可恢复。
 
 ```text
 123456  # 示例曲名 A — 歌手 A
@@ -25,7 +48,7 @@
 | `"mode": "list", "order": "fixed"` | 按文本顺序取前 100 首。 |
 | `"mode": "single"` | 播放世界内置的开场歌曲。 |
 | `"mode": "single", "song": 1896138370` | 播放网页指定的一首歌；`song` 也可填写网易云单曲链接。 |
-| `"mode": "single", "order": "random"` | 每个新房间从 `songs.txt` 的有效歌曲中随机抽取一首。 |
+| `"mode": "single", "order": "random"` | 每个新房间从选中的文本歌单中随机抽取一首。 |
 
 指定《恋の宅配便 (feat. AZKi)》：
 
@@ -83,7 +106,7 @@ GitHub Pages 提供静态文件，直接请求 `room.txt` 会读到完整曲库�
 
 随机单曲需要世界安装支持 `single-random` 的开房控制器；旧控制器会降级播放内置歌曲。指定单曲复用现有的一首歌曲队列协议，已支持 `room.txt` 的世界可直接使用。
 
-`world-catalog.txt` 按世界中预设的顺序保存 URL 槽位。单独一行的 `-` 是预留位置。日常增删与排序只需编辑 `songs.txt`。
+`world-catalog.txt` 按世界中预设的顺序保存 URL 槽位。单独一行的 `-` 是预留位置。日常增删与排序只需编辑相应歌单的文本文件。
 
 本地用 Python 3 运行 `python3 -m unittest -v` 和 `python3 publish.py`，生成结果在 `_site`。网页下载逻辑可用 Node.js 18+ 运行 `node --test test_download.js` 验证。运行 `python3 -m http.server --directory _site 8000` 可以预览首页和下载响应。
 
@@ -99,6 +122,6 @@ GitHub Pages 提供静态文件，直接请求 `room.txt` 会读到完整曲库�
 
 开启时优先使用 SRT 或逐行数据中的罗马音，缺读音时再使用自动补全。当前句与前后句都可按原文、罗马音、译文显示。世界会过滤可识别的非日语注音，保留原词和翻译。关闭时发布文件只含开关，跳过歌词抓取和生成，保留已有缓存供再次开启时使用。
 
-开启时，`romaji.py` 扫描启用的 `songs.txt` 曲目、内置歌曲和 `room.txt` 中另外选定的曲目。临时点播的库外歌曲仍可显示接口自带的罗马音。生成器沿用 LyricsX 的 Cutlet 读音修正、空白保留和 OpenCC 繁体重试逻辑，无需启动桌面程序。补全文件以歌曲信息和原句的组合哈希为键，除开关外只存生成的读音。人名和特殊唱法可能读错。
+开启时，`romaji.py` 扫描生效文本歌单的启用曲目、内置歌曲和 `room.txt` 中的曲目。旧版单歌单配置仍会扫描默认曲库。切换歌单时会保留其他歌单有效期内的缓存，只发布当前需要的读音。临时点播的库外歌曲仍可显示接口自带的罗马音。生成器沿用 LyricsX 的 Cutlet 读音修正、空白保留和 OpenCC 繁体重试逻辑，无需启动桌面程序。补全文件以歌曲信息和原句的组合哈希为键，除开关外只存生成的读音。人名和特殊唱法可能读错。
 
 本地使用 Python 3.12，先运行 `python3 -m pip install -r requirements.txt` 和 `python3 publish.py`，再运行 `python3 romaji.py`。首次逐首限速读取歌词，后续复用 30 天内的结果。缓存 `.romaji-cache.json` 在发布目录之外，刷新失败时保留上次成功的读音。清掉本地缓存后可重新生成。

@@ -1,6 +1,17 @@
 {
   "version": 1,
-  "mode": "list",
-  "order": "random",
-  "showRomaji": true
+  "showRomaji": true,
+  "activePlaylist": "默认歌单",
+  "playlists": {
+    "默认歌单": {
+      "mode": "list",
+      "file": "songs.txt",
+      "order": "random"
+    },
+    "日语示例": {
+      "mode": "list",
+      "file": "playlists/example.txt",
+      "order": "fixed"
+    }
+  }
 }

@@ -160,14 +160,19 @@ def missing_lines(data):
             yield header, original, source
 
 
-def sources(room):
-    """Include the editable library and entries selected outside it by the room."""
+def sources(room, config=None):
+    """Keep the legacy library for flat configs, and only scan the selected named list."""
     songs = {publish.CURRENT_ID}
-    for line in publish.SONG_FILE.read_text(encoding="utf-8-sig").splitlines():
-        raw = re.split(r"[ \t]+#", line.strip(), maxsplit=1)[0]
-        song = publish.netease_song_id(raw)
-        if song:
-            songs.add(song)
+    library = publish.SONG_FILE
+    if config and ("playlists" in config or "file" in config):
+        selected = publish.active_config(config)
+        library = publish.library_file(selected) if publish.uses_library(selected) else None
+    if library is not None:
+        for line in library.read_text(encoding="utf-8-sig").splitlines():
+            raw = re.split(r"[ \t]+#", line.strip(), maxsplit=1)[0]
+            song = publish.netease_song_id(raw)
+            if song:
+                songs.add(song)
     records = set()
     for entry in room.splitlines()[2:]:
         key = entry.partition("\t")[0]
@@ -217,14 +222,16 @@ def build(destination, fetch=read_song, romanizer=None, cache_path=None, *, conf
     cache = {}
     if cache_path and cache_path.is_file():
         cache = json.loads(cache_path.read_text(encoding="utf-8"))
-    refreshed = {}
     readings = {}
     now = int(time.time())
+    # Switching back to a playlist should reuse its cache without publishing its readings now.
+    cutoff = now - 30 * 86400
+    refreshed = {url: entry for url, entry in cache.items() if entry["updated"] >= cutoff}
     unavailable = 0
     cooldown = False
-    for url in sources(room):
+    for url in sources(room, config):
         entry = cache.get(url)
-        if not cooldown and (not entry or now - entry["updated"] > 30 * 86400):
+        if not cooldown and (not entry or entry["updated"] < cutoff):
             try:
                 data = fetch(url)
                 if (not isinstance(data, dict) or not isinstance(data.get("srt"), str)

@@ -7,7 +7,7 @@ import subprocess
 from html import escape
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 MAX_TRACKS = 100
@@ -254,16 +254,29 @@ def read_world_catalog():
     return slots
 
 
-def curated_entries():
+def library_file(config):
+    name = config.get("file", "songs.txt")
+    if name == "songs.txt":
+        return SONG_FILE
+    if not isinstance(name, str) or not re.fullmatch(r"playlists/[\w-][\w -]*\.txt", name):
+        raise ValueError("file 必须是 songs.txt 或 playlists/ 下的单个 .txt 文件")
+    path = HERE / name
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        raise ValueError(f"歌单文件不存在或为符号链接：{name}")
+    return path
+
+
+def curated_entries(config):
     positions, labels = {}, {}
-    with SONG_FILE.open(encoding="utf-8-sig") as lines:
+    name = config.get("file", "songs.txt")
+    with library_file(config).open(encoding="utf-8-sig") as lines:
         for n, raw in enumerate(lines, 1):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
             item, *annotation = re.split(r"[ \t]+#", line, maxsplit=1)
             song = netease_song_id(item)
-            position = f"songs.txt 第 {n} 行"
+            position = f"{name} 第 {n} 行"
             if not song:
                 raise ValueError(f"{position}需要网易云单曲链接或歌曲 ID")
             if song in positions:
@@ -277,7 +290,7 @@ def curated_entries():
                 except ValueError as err:
                     raise ValueError(f"{position} {err}") from err
     if not positions:
-        raise ValueError("歌曲列表为空")
+        raise ValueError(f"{name} 歌曲列表为空")
     slots = read_world_catalog()
     additions = {song: position for song, position in positions.items() if song not in slots}
     resolved = playable_records(additions)
@@ -305,24 +318,47 @@ def show_romaji(config):
     return enabled
 
 
-def config_mode(config):
+def active_config(config):
+    """Select one playback configuration before reading any library or URL."""
     if not isinstance(config, dict) or type(config.get("version")) is not int or config["version"] != 1:
         raise ValueError("需要 version 1 的配置")
     show_romaji(config)
+    if "activePlaylist" in config or "playlists" in config:
+        name = config.get("activePlaylist")
+        playlists = config.get("playlists")
+        if not isinstance(playlists, dict) or not playlists:
+            raise ValueError("playlists 必须是非空的命名歌单对象")
+        if not isinstance(name, str) or not name.strip() or name not in playlists:
+            raise ValueError("activePlaylist 必须指定 playlists 中已有的歌单名")
+        if config.keys() - {"version", "showRomaji", "activePlaylist", "playlists"}:
+            raise ValueError("多歌单配置请将 mode、order 等播放设置放在各自的歌单内")
+        selected = playlists[name]
+        if not isinstance(selected, dict) or selected.keys() - {"mode", "order", "file", "song", "playlist"}:
+            raise ValueError(f"歌单 {name} 需要有效的播放设置，showRomaji 请写在顶层")
+        if (("song" in selected and selected.get("mode") != "single")
+                or ("playlist" in selected and selected.get("mode") != "playlist")):
+            raise ValueError(f"歌单 {name} 的歌曲来源与 mode 不匹配")
+        config = selected
     mode = config.get("mode")
     if mode not in ("single", "playlist", "list"):
         raise ValueError("mode 必须为 single、list 或 playlist")
     if config.get("order", "fixed") not in ("fixed", "random"):
         raise ValueError("order 必须为 fixed 或 random")
     if mode == "single" and "song" in config and config.get("order") == "random":
-        raise ValueError("single 随机模式从 songs.txt 抽取，请移除 song；指定歌曲时请移除 order: random")
-    return mode
+        raise ValueError("single 随机模式从文本歌单抽取，请移除 song；指定歌曲时请移除 order: random")
+    if "file" in config and not uses_library(config):
+        raise ValueError("file 仅适用于 list 和随机单曲模式")
+    return config
+
+
+def uses_library(config):
+    return config["mode"] == "list" or (config["mode"] == "single" and config.get("order") == "random")
 
 
 def single_entries(config):
     if "song" not in config:
         if config.get("order") == "random":
-            return curated_entries()[0], []
+            return curated_entries(config)[0], []
         return [], []
     song = netease_song_id(config["song"])
     if not song:
@@ -337,13 +373,7 @@ def single_entries(config):
     return [entry], [entry]
 
 
-def resolve(config, fetch=fetch_playlist):
-    mode = config_mode(config)
-    if mode == "list":
-        return "playlist", curated_entries()[0]
-    playlist = config.get("playlist")
-    if mode == "single":
-        return mode, single_entries(config)[0]
+def playlist_entries(playlist, fetch):
     if not isinstance(playlist, dict) or len(playlist.keys() & {"url", "tracks", "songs"}) != 1:
         raise ValueError("playlist 需要指定 url、tracks 或 songs 其中一项")
     limit = playlist.get("limit", MAX_TRACKS)
@@ -353,7 +383,7 @@ def resolve(config, fetch=fetch_playlist):
         if not isinstance(playlist["songs"], list):
             raise ValueError("playlist.songs 需要填写单曲链接或歌曲 ID 数组")
         items = ((f"playlist.songs 第 {n} 项", value) for n, value in enumerate(playlist["songs"], 1))
-        return "playlist", resolve_songs(items, playlist.get("limit"))
+        return resolve_songs(items, playlist.get("limit"))
     if "url" in playlist:
         url = playlist["url"]
         match = isinstance(url, str) and re.fullmatch(r"https://music\.163\.com/(?:#/)?playlist\?id=([1-9][0-9]{0,18})(?:&[^\s#]*)?", url)
@@ -375,26 +405,33 @@ def resolve(config, fetch=fetch_playlist):
             break
     if not unique:
         raise ValueError("歌单为空")
-    return mode, list(unique.items())
+    return list(unique.items())
+
+
+def feed_entries(config, fetch):
+    if config["mode"] == "list":
+        return "playlist", *curated_entries(config)
+    if config["mode"] == "single":
+        return "single", *single_entries(config)
+    entries = playlist_entries(config.get("playlist"), fetch)
+    return "playlist", entries, entries
+
+
+def resolve(config, fetch=fetch_playlist):
+    mode, entries, _ = feed_entries(active_config(config), fetch)
+    return mode, entries
 
 
 def build(config, destination, repository, fetch=fetch_playlist):
     if repository and not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", repository):
         raise ValueError("无效的 GitHub 仓库路径")
-    selected_mode = config_mode(config)
-    if selected_mode == "list":
-        mode = "playlist"
-        entries, legacy = curated_entries()
-    elif selected_mode == "single":
-        mode = "single"
-        entries, legacy = single_entries(config)
-    else:
-        mode, entries = resolve(config, fetch)
-        legacy = entries
+    selected = active_config(config)
+    name = config.get("activePlaylist")
+    mode, entries, legacy = feed_entries(selected, fetch)
     if mode == "single":
-        order = "single-random" if config.get("order") == "random" else "fixed" if entries else "single"
+        order = "single-random" if selected.get("order") == "random" else "fixed" if entries else "single"
     else:
-        order = config.get("order", "fixed")
+        order = selected.get("order", "fixed")
     def feed(version, selection, tracks):
         return "\n".join([version, selection, *(k + "\t" + v for k, v in tracks)]) + "\n"
     old_feed = feed("RH1", "playlist" if legacy else "single", legacy)
@@ -407,13 +444,19 @@ def build(config, destination, repository, fetch=fetch_playlist):
         summary = f"每次新开房从列表随机抽取 1 首 · 候选 {len(entries)} 首" if order == "single-random" else "播放网页指定的单曲"
     elif entries:
         summary += f" · 曲库 {len(entries)} 首 · 每房 {min(MAX_TRACKS, len(entries))} 首"
+    if name:
+        summary = f"当前歌单「{escape(name)}」 · {summary}"
     edit_links = ""
     if repository:
         edit = f"https://github.com/{repository}/edit/main/"
-        edit_links = (f'<a href="{edit}songs.txt">编辑歌曲列表</a>\n'
-                      f'<a href="{edit}config.json">切换开房模式</a>')
-    html = (html.replace("{{edit_links}}", edit_links).replace("{{mode}}", "开房单曲" if mode == "single" else "开房歌单")
-            .replace("{{summary}}", summary).replace("{{tracks}}", items))
+        if uses_library(selected) or not name:
+            filename = quote(selected.get("file", "songs.txt"))
+            edit_links = f'<a href="{edit}{filename}">编辑歌曲列表</a>\n'
+        label = "切换歌单或开房模式" if name else "切换开房模式"
+        edit_links += f'<a href="{edit}config.json">{label}</a>'
+    fields = {"edit_links": edit_links, "mode": "开房单曲" if mode == "single" else "开房歌单",
+              "summary": summary, "tracks": items}
+    html = re.sub(r"{{(\w+)}}", lambda match: fields[match[1]], html)
     destination.mkdir(parents=True, exist_ok=True)
     (destination / "opening.txt").write_bytes(old_feed.encode("utf-8"))
     (destination / "room.txt").write_bytes(room_feed.encode("utf-8"))
