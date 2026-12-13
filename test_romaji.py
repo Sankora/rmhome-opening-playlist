@@ -19,6 +19,19 @@ def song(*bodies, rows=None):
 
 
 class JapaneseReadings(unittest.TestCase):
+    def test_language_uses_the_whole_song_and_nearby_originals(self):
+        def generated(*bodies):
+            return [line for _, line, _ in romaji.missing_lines(song(*bodies))]
+
+        self.assertEqual(generated("作詞：あい", "我的太阳\nぼくの太陽", "中文歌词", "ありがとう"), [])
+        self.assertEqual(generated("Hello", "안녕", "ありがとう"), [])
+        self.assertEqual(generated("你好", "ありがとう"), [])
+        self.assertEqual(generated("明日", "空を見て", "あの日", "作曲：あい", "遠方", "Hello",
+                                   "また会おう", "春が来た", "夜の空"),
+                         ["明日", "空を見て", "あの日", "また会おう", "春が来た", "夜の空"])
+        self.assertEqual(generated("あの日", "我的太阳", "今でも", "明日", "晴れるよ"),
+                         ["あの日", "今でも", "明日", "晴れるよ"])
+
     def test_only_missing_japanese_cues(self):
         data = song("作詞：あい", "雨が降る\nAme ga furu\n下雨了", "冬の朝\n冬天的早晨\nFuyu no asa",
                     "晴れ（晴天）\n晴天", "明日", "Hello", "ギター：A")

@@ -14,6 +14,9 @@ import publish
 
 KANA = re.compile(r"[ぁ-ゖァ-ヺｦ-ﾝ]")
 JAPANESE = re.compile(r"[ぁ-ゖァ-ヺｦ-ﾝ一-龯々]")
+# Shared with MusicPanelMetadataReceiver. Only infer a reading for an
+# all-kanji cue in Japanese context, excluding common Chinese markers.
+KANJI_LINE = re.compile(r"^(?!.*(?:[你妳您们們吗嗎呢吧这這么麼爱说让还没]|我的))(?=.*[一-龯])[\W_0-9０-９一-龯々]+$")
 CREDIT = re.compile(
     r"^\s*(?:作[詞词曲]|[編编]曲|原唱|歌手|演唱|[詞词曲歌]|制作人|翻[译譯]|歌詞|歌词"
     r"|企画|動画|イラスト|プロデュース|ギター|唄(?:/ミックス)?"
@@ -95,6 +98,19 @@ def has_reading(rows, start, end, original):
     return False
 
 
+def japanese_cues(cues):
+    """Classify the whole song from timed originals, then resolve ambiguous lines."""
+    originals = [cue[2] for cue in cues]
+    lyrics = [not CREDIT.match(line) and any(c.isalpha() for c in line) for line in originals]
+    kana = [lyric and bool(KANA.search(line)) for lyric, line in zip(lyrics, originals)]
+    if 2 * sum(kana) <= sum(lyrics):
+        return
+    for i, cue in enumerate(cues):
+        adjacent = (i > 0 and kana[i - 1]) or (i + 1 < len(kana) and kana[i + 1])
+        if kana[i] or (lyrics[i] and adjacent and KANJI_LINE.fullmatch(originals[i])):
+            yield cue
+
+
 def missing_lines(data):
     """Skip existing SRT and structured readings. Udon rechecks live data first."""
     if not isinstance(data, dict) or not isinstance(data.get("srt"), str):
@@ -109,17 +125,14 @@ def missing_lines(data):
     for stamp, finish, body in CUE.findall(srt):
         lines = body.splitlines()
         original = lines[0].strip()
-        if not original or CREDIT.match(original) or not JAPANESE.search(original):
-            continue
         try:
             start, end = seconds(stamp), seconds(finish)
         except ValueError:
             continue
         if 0 <= start < end and math.isfinite(end):
             cues.append((start, end, original, lines[1:]))
-    # A kanji-only line can belong to a Japanese song. Han characters alone
-    # are insufficient evidence for treating a whole Chinese song as Japanese.
-    if not any(KANA.search(original) for _, _, original, _ in cues):
+    eligible = list(japanese_cues(cues))
+    if not eligible:
         return
     rows = data.get("lines")
     supplied = []
@@ -131,7 +144,7 @@ def missing_lines(data):
             if type(start) in (float, int) and 0 <= start < 360000:
                 supplied.append((start, re.sub(r"[\W_]+", "", row["text"]), row.get("romanization")))
     supplied.sort(key=lambda item: item[0])
-    for start, end, original, rest in cues:
+    for start, end, original, rest in eligible:
         if len(rest) >= 2 and any(usable(line) for line in rest):
             continue
         if has_reading(supplied, start, end, original):
